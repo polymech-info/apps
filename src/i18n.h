@@ -1,0 +1,98 @@
+#ifndef VOICE_RECORDER_I18N_H
+#define VOICE_RECORDER_I18N_H
+
+/* App chrome only. CUI's own strings stay in the library. */
+typedef struct vr_copy {
+    const char *title;
+    const char *language;
+    const char *source;
+    const char *microphone;
+    const char *loopback;
+    const char *device;
+    const char *refresh;
+    const char *monitor;
+    const char *record;
+    const char *stop;
+    const char *idle;
+    const char *listening;
+    const char *recording;
+    const char *levels;
+    const char *bands;
+    const char *peak;
+    const char *frames;
+    const char *dropped;
+    const char *callback;
+    const char *saved;
+    const char *no_device;
+    const char *translucent;
+    const char *settings;
+    const char *view_waveform;
+    const char *view_spectrum;
+    const char *view_waterfall;
+    const char *view_rpm;
+    const char *view_tracking;
+    const char *tracking_patterns;
+    const char *tracking_window;
+    const char *pattern_tone;
+    const char *pattern_impulse;
+    const char *pattern_modulation;
+    const char *tracking_stability;
+    const char *tracking_duration;
+    const char *tracking_none;
+    const char *limits_title;
+    const char *limits_presets_full;
+    const char *limits_presets_mech;
+    const char *limits_presets_whistle;
+    const char *limits_presets_impacts;
+    const char *limits_advanced;
+    const char *limits_follow_plots;
+    const char *limits_unchanged_note;
+    const char *limits_ignore_freq;
+    const char *limits_ignore_harmonics;
+    const char *limits_clear_exclusions;
+    const char *estimated_rpm;
+    const char *fundamental;
+    const char *input_level;
+    const char *audio_drops;
+    const char *peak_hold_on;
+    const char *confidence;
+    const char *graph_idle;
+    const char *capture_format;
+    const char *recording_library;
+    const char *open_wav;
+    const char *play;
+    const char *playing_file;
+    const char *no_recordings;
+    const char *playback_speed;
+    const char *warming_up;
+    const char *play_speakers;
+    const char *monitor_output;
+    const char *monitor_default_tag;
+    const char *monitor_mode_label;
+    const char *monitor_mode_off;
+    const char *monitor_mode_raw;
+    const char *monitor_mode_band;
+    const char *monitor_mode_notch;
+    const char *monitor_mode_track;
+    const char *monitor_mode_envelope;
+    const char *monitor_ab;
+    const char *monitor_ab_raw;
+    const char *monitor_ab_filtered;
+    const char *monitor_follow_limits;
+    const char *monitor_gain;
+    const char *timeline;
+    const char *harmonic_order;
+    const char *cursor_hz;
+    const char *wave_scale;
+    const char *spectrum_smooth;
+    const char *loop_enable;
+    const char *loop_bracket_in;
+    const char *loop_bracket_out;
+    int rtl;
+} vr_copy;
+
+int vr_lang_count(void);
+const char *vr_lang_name(int index);
+const vr_copy *vr_copy_get(int index);
+
+#endif

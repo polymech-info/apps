@@ -1,0 +1,12 @@
+{
+  "name": "@polymech/voice-recorder",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Mic or loopback to a WAV, with live levels. CUI window, pm-audio capture.",
+  "scripts": {
+    "configure": "node scripts/cmake.mjs -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release",
+    "configure:debug": "node scripts/cmake.mjs -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug",
+    "build": "node scripts/cmake.mjs --build build --target voice-recorder && node scripts/stage-dist.mjs",
+    "run": "node scripts/cmake.mjs --build build --target voice-recorder && node scripts/run.mjs"
+  }
+}
