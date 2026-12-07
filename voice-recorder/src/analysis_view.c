@@ -24,6 +24,240 @@ static const float k_loop_min_ms = 50.f;
 
 static const vr_pattern *pattern_by_id(const vr_pattern_snapshot *snap, uint64_t id);
 
+typedef struct {
+    float freq_max;
+    float freq_min;
+    float freq_mean;
+    float db_max;
+    float db_min;
+    float db_mean;
+    int count;
+} vr_frame_peak_stats;
+
+static void info_stats_reset(vr_info_stats *s)
+{
+    memset(s, 0, sizeof *s);
+}
+
+static void frame_peak_stats_from_spectrum(const vr_analysis_ui *ui, const float *spec,
+                                           uint32_t bin_count, float bin_hz, vr_frame_peak_stats *out)
+{
+    const float f0 = ui->plot.freq_min;
+    const float f1 = ui->plot.freq_max;
+    if (!spec || bin_count < 4 || bin_hz <= 0.f)
+        return;
+
+    uint32_t b0 = (uint32_t)(f0 / bin_hz);
+    uint32_t b1 = (uint32_t)(f1 / bin_hz) + 1u;
+    if (b0 >= bin_count)
+        return;
+    if (b1 > bin_count)
+        b1 = bin_count;
+    if (b1 <= b0 + 1u)
+        return;
+
+    uint32_t best = b0;
+    float best_db = spec[b0];
+    for (uint32_t b = b0 + 1u; b < b1; ++b) {
+        if (spec[b] > best_db) {
+            best_db = spec[b];
+            best = b;
+        }
+    }
+    const float hz = (float)best * bin_hz;
+    out->freq_max = out->freq_min = out->freq_mean = hz;
+    out->db_max = out->db_min = out->db_mean = best_db;
+    out->count = 1;
+}
+
+static void frame_peak_stats(const vr_analysis_ui *ui, const float *spec, uint32_t bin_count,
+                             float bin_hz, vr_frame_peak_stats *out)
+{
+    memset(out, 0, sizeof *out);
+    const float f0 = ui->plot.freq_min;
+    const float f1 = ui->plot.freq_max;
+    const vr_analysis *a = &ui->analysis;
+    float fsum = 0.f;
+    float dsum = 0.f;
+    int n = 0;
+
+    for (uint32_t i = 0; i < a->peak_count; ++i) {
+        const float hz = a->peaks[i].hz;
+        if (hz < f0 || hz > f1)
+            continue;
+        const float db = a->peaks[i].dbfs;
+        if (n == 0) {
+            out->freq_max = out->freq_min = hz;
+            out->db_max = out->db_min = db;
+        } else {
+            if (hz > out->freq_max)
+                out->freq_max = hz;
+            if (hz < out->freq_min)
+                out->freq_min = hz;
+            if (db > out->db_max)
+                out->db_max = db;
+            if (db < out->db_min)
+                out->db_min = db;
+        }
+        fsum += hz;
+        dsum += db;
+        ++n;
+    }
+
+    if (n == 0)
+        frame_peak_stats_from_spectrum(ui, spec, bin_count, bin_hz, out);
+    else {
+        out->count = n;
+        out->freq_mean = fsum / (float)n;
+        out->db_mean = dsum / (float)n;
+    }
+}
+
+static void info_stats_push(vr_info_stats *s, const vr_frame_peak_stats *f)
+{
+    if (f->count <= 0)
+        return;
+    if (!s->primed) {
+        s->freq_max = f->freq_max;
+        s->freq_min = f->freq_min;
+        s->freq_mean = f->freq_mean;
+        s->freq_avg = f->freq_mean;
+        s->peak_max = f->db_max;
+        s->peak_min = f->db_min;
+        s->peak_mean = f->db_mean;
+        s->peak_avg = f->db_mean;
+        s->primed = 1;
+        return;
+    }
+    if (f->freq_max > s->freq_max)
+        s->freq_max = f->freq_max;
+    if (f->freq_min < s->freq_min)
+        s->freq_min = f->freq_min;
+    if (f->db_max > s->peak_max)
+        s->peak_max = f->db_max;
+    if (f->db_min < s->peak_min)
+        s->peak_min = f->db_min;
+    s->freq_mean = f->freq_mean;
+    s->peak_mean = f->db_mean;
+    s->freq_avg = 0.9f * s->freq_avg + 0.1f * f->freq_mean;
+    s->peak_avg = 0.9f * s->peak_avg + 0.1f * f->db_mean;
+}
+
+static void info_kv_line(cui_ctx *ctx, const char *label, const char *value, cui_color dim,
+                         float width_px)
+{
+    cui_column(ctx, .width = width_px > 0.f ? CUI_PX(width_px) : CUI_FILL, .gap = 1) {
+        cui_text(ctx, label, .size = 9.f, .color = dim, .width = CUI_FILL);
+        cui_text(ctx, value, .font = CUI_FONT_MONO, .size = 10.f, .width = CUI_FILL);
+    }
+}
+
+static void info_peak_group(cui_ctx *ctx, const char *title, const char *unit, int ready,
+                            const vr_info_stats *stats, float max_v, float mean_v, float min_v,
+                            float avg_v, int freq)
+{
+    const cui_color dim = CUI_COLOR_TEXT_SECONDARY;
+    char hdr[40];
+    char val[5][20];
+    const char *dash = "—";
+
+    snprintf(hdr, sizeof hdr, "%s · %s", title, unit);
+    cui_text(ctx, hdr, .font = CUI_FONT_MEDIUM, .size = 10.f, .color = dim);
+
+    if (ready && stats->primed) {
+        if (freq) {
+            snprintf(val[0], sizeof val[0], "%.0f", max_v);
+            snprintf(val[1], sizeof val[1], "%.0f", mean_v);
+            snprintf(val[2], sizeof val[2], "%.0f", min_v);
+            snprintf(val[3], sizeof val[3], "%.0f", avg_v);
+        } else {
+            snprintf(val[0], sizeof val[0], "%.1f", max_v);
+            snprintf(val[1], sizeof val[1], "%.1f", mean_v);
+            snprintf(val[2], sizeof val[2], "%.1f", min_v);
+            snprintf(val[3], sizeof val[3], "%.1f", avg_v);
+        }
+    } else {
+        val[0][0] = val[1][0] = val[2][0] = val[3][0] = '\0';
+    }
+
+    cui_column(ctx, .width = CUI_FILL, .gap = 6) {
+        cui_row(ctx, .width = CUI_FILL, .gap = 6) {
+            info_kv_line(ctx, "Max", ready && stats->primed ? val[0] : dash, dim, 50.f);
+            info_kv_line(ctx, "Mean", ready && stats->primed ? val[1] : dash, dim, 50.f);
+        }
+        cui_row(ctx, .width = CUI_FILL, .gap = 6) {
+            info_kv_line(ctx, "Min", ready && stats->primed ? val[2] : dash, dim, 50.f);
+            info_kv_line(ctx, "Avg", ready && stats->primed ? val[3] : dash, dim, 50.f);
+        }
+    }
+}
+
+static void vr_info_metrics_block(cui_ctx *ctx, const vr_analysis_ui *ui, const vr_levels *levels,
+                                  const vr_copy *copy)
+{
+    const cui_color dim = CUI_COLOR_TEXT_SECONDARY;
+    const float peak_db = levels->peak > 0.00001f ? 20.f * log10f(levels->peak) : -100.f;
+    const float rms_db = levels->rms > 0.00001f ? 20.f * log10f(levels->rms) : -100.f;
+    char buf[28];
+
+    cui_separator(ctx);
+    cui_text(ctx, "Signal", .font = CUI_FONT_MEDIUM, .size = 10.f, .color = dim);
+    cui_column(ctx, .width = CUI_FILL, .gap = 6) {
+        if (ui->analysis.rpm_valid)
+            snprintf(buf, sizeof buf, "%.0f", ui->analysis.rpm);
+        else
+            snprintf(buf, sizeof buf, "—");
+        info_kv_line(ctx, copy->estimated_rpm, buf, dim, 0.f);
+
+        if (ui->analysis.fundamental_hz > 0.f)
+            snprintf(buf, sizeof buf, "%.1f Hz", ui->analysis.fundamental_hz);
+        else
+            snprintf(buf, sizeof buf, "—");
+        info_kv_line(ctx, copy->fundamental, buf, dim, 0.f);
+
+        snprintf(buf, sizeof buf, "%.1f", peak_db);
+        info_kv_line(ctx, copy->peak, buf, dim, 0.f);
+
+        snprintf(buf, sizeof buf, "%.1f", rms_db);
+        info_kv_line(ctx, "RMS", buf, dim, 0.f);
+
+        snprintf(buf, sizeof buf, "%.2f", ui->analysis.crest_factor);
+        info_kv_line(ctx, "Crest", buf, dim, 0.f);
+
+        snprintf(buf, sizeof buf, "%llu",
+                 (unsigned long long)(ui->analysis.dropped_frames + levels->dropped));
+        info_kv_line(ctx, copy->audio_drops, buf, dim, 0.f);
+
+        if (ui->analysis.rpm_valid) {
+            snprintf(buf, sizeof buf, "%.0f%%", ui->analysis.rpm_confidence * 100.f);
+            info_kv_line(ctx, copy->confidence, buf, dim, 0.f);
+        }
+    }
+}
+
+static void vr_info_rail_draw(cui_ctx *ctx, vr_analysis_ui *ui, const vr_levels *levels,
+                              const vr_copy *copy, int info_ready, int show_signal)
+{
+    cui_column(ctx, .width = CUI_PX(118), .min_width = 108, .max_width = 132, .height = CUI_FILL,
+               .gap = 0) {
+        cui_card(ctx, .width = CUI_FILL, .height = CUI_FILL, .pad = 8, .gap = 6) {
+            cui_text(ctx, "Info", .font = CUI_FONT_MEDIUM, .size = 11.f);
+            cui_scroll(ctx, .id = "info_rail", .width = CUI_FILL, .height = CUI_FILL) {
+                cui_column(ctx, .width = CUI_FILL, .gap = 10) {
+                    info_peak_group(ctx, "Frequency", "Hz", info_ready, &ui->info_stats,
+                                    ui->info_stats.freq_max, ui->info_stats.freq_mean,
+                                    ui->info_stats.freq_min, ui->info_stats.freq_avg, 1);
+                    info_peak_group(ctx, "Peak", "dBFS", info_ready, &ui->info_stats,
+                                    ui->info_stats.peak_max, ui->info_stats.peak_mean,
+                                    ui->info_stats.peak_min, ui->info_stats.peak_avg, 0);
+                    if (show_signal)
+                        vr_info_metrics_block(ctx, ui, levels, copy);
+                }
+            }
+        }
+    }
+}
+
 enum {
     k_tl_drag_none = 0,
     k_tl_drag_seek,
@@ -1069,7 +1303,10 @@ static void vr_sync_check_wf_range(vr_analysis_ui *ui)
 
 void vr_analysis_ui_sync(vr_analysis_ui *ui, vr_session *session, int analyzer_active)
 {
-    (void)analyzer_active;
+    if (!analyzer_active) {
+        info_stats_reset(&ui->info_stats);
+        ui->info_stats_generation = 0;
+    }
     if (!ui->frozen)
         vr_limits_sync_plot(ui);
     vr_sync_check_wf_range(ui);
@@ -1122,6 +1359,13 @@ void vr_analysis_ui_sync(vr_analysis_ui *ui, vr_session *session, int analyzer_a
 
     ui->spectrum_generation = gen;
     ui->spectrum_snap_band = band;
+
+    if (gen != ui->info_stats_generation && spec_bins >= 4 && !ui->analysis.warming_up) {
+        vr_frame_peak_stats frame;
+        frame_peak_stats(ui, ui->spectrum, spec_bins, ui->spectrum_display_bin_hz, &frame);
+        info_stats_push(&ui->info_stats, &frame);
+        ui->info_stats_generation = gen;
+    }
 
     if (ui->peak_hold) {
         if (!ui->peak_hold_ready) {
@@ -1237,10 +1481,9 @@ void vr_analysis_context_draw(cui_ctx *ctx, vr_analysis_ui *ui, vr_session *sess
                               const vr_copy *copy, const vr_levels *levels)
 {
     (void)session;
+    (void)levels;
     if (ui->plot.harmonic_order < 1)
         ui->plot.harmonic_order = 1;
-    const float rms_db = levels->rms > 0.00001f ? 20.f * log10f(levels->rms) : -100.f;
-    char buf[48];
 
     vr_limits_sync_plot(ui);
     cui_row(ctx, .width = CUI_FILL, .gap = 10, .align = CUI_ALIGN_CENTER, .justify = CUI_JUSTIFY_END) {
@@ -1253,8 +1496,6 @@ void vr_analysis_context_draw(cui_ctx *ctx, vr_analysis_ui *ui, vr_session *sess
             if (cui_slider(ctx, scale_lbl, &ws, 1.f, 30.f))
                 ui->plot.wave_scale = ws;
             cui_textf(ctx, "%.1f×", ui->plot.wave_scale);
-            snprintf(buf, sizeof buf, "%.1f dBFS", rms_db);
-            cui_text(ctx, buf, .font = CUI_FONT_MONO, .size = 11.f);
             break;
         }
         case VR_VIEW_SPECTRUM:
@@ -1289,11 +1530,6 @@ void vr_analysis_context_draw(cui_ctx *ctx, vr_analysis_ui *ui, vr_session *sess
                 ui->plot.spectrum_smooth = sm;
                 ui->spectrum_vis_ready = 0;
             }
-            if (ui->analysis.fundamental_hz > 0.f)
-                snprintf(buf, sizeof buf, "%s  %.1f Hz", copy->fundamental, ui->analysis.fundamental_hz);
-            else
-                snprintf(buf, sizeof buf, "%s  —", copy->fundamental);
-            cui_text(ctx, buf, .font = CUI_FONT_MONO, .size = 11.f);
             cui_textf(ctx, "%.0f–%.0f Hz", ui->plot.freq_min, ui->plot.freq_max);
             if (ui->peak_hold)
                 cui_text(ctx, copy->peak_hold_on, .color = CUI_COLOR_TEXT_SECONDARY, .size = 11.f);
@@ -1311,12 +1547,7 @@ void vr_analysis_context_draw(cui_ctx *ctx, vr_analysis_ui *ui, vr_session *sess
                 ui->plot.harmonic_order = (int)(harm + 0.5f);
                 vr_analysis_set_harmonic_order(session, ui->plot.harmonic_order);
             }
-            if (ui->analysis.rpm_valid)
-                snprintf(buf, sizeof buf, "%s  %.0f", copy->estimated_rpm, ui->analysis.rpm);
-            else
-                snprintf(buf, sizeof buf, "%s  —", copy->estimated_rpm);
-            cui_text(ctx, buf, .font = CUI_FONT_MONO, .size = 11.f);
-            cui_textf(ctx, "%s %.0f%%", copy->confidence, ui->analysis.rpm_confidence * 100.f);
+            cui_textf(ctx, "÷ %d", ui->plot.harmonic_order);
             break;
         }
         }
@@ -1345,8 +1576,12 @@ void vr_analysis_plot_draw(cui_ctx *ctx, vr_analysis_ui *ui, vr_session *session
     else if (ui->peak_hold && ui->peak_hold_ready)
         spec_src = ui->spectrum_hold;
 
+    const int info_ready = ui->info_stats.primed != 0 && !ui->analysis.warming_up;
+
     cui_row(ctx, .width = CUI_FILL, .height = CUI_FILL, .gap = 8, .min_height = 160,
             .align = CUI_ALIGN_STRETCH) {
+        if (ui->view != VR_VIEW_TRACKING)
+            vr_info_rail_draw(ctx, ui, levels, copy, info_ready, analyzer_active);
         cui_column(ctx, .width = CUI_FILL, .height = CUI_FILL, .gap = 0, .min_width = 200,
                    .min_height = 140) {
             switch (ui->view) {

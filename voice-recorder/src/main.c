@@ -207,13 +207,12 @@ static void draw_playback_speed(cui_ctx *ui, app *a, const vr_copy *copy)
 
 static void draw_statusbar(cui_ctx *ui, app *a, const vr_copy *copy)
 {
-    const unsigned long long dropped = (unsigned long long)a->levels.dropped;
-    char drop_line[64];
-    snprintf(drop_line, sizeof drop_line, "%llu %s", dropped, copy->dropped);
     cui_row(ui, .width = CUI_FILL, .gap = 12, .pad_y = 2) {
-        cui_text(ui, drop_line, .size = 11.f,
-                 .color = dropped > 0 ? CUI_COLOR_WARNING : CUI_COLOR_TEXT_SECONDARY);
         cui_textf(ui, "%s %.0f µs", copy->callback, a->levels.callback_us);
+        if (a->analysis_ui.analysis.clipped)
+            cui_text(ui, "Clip", .size = 11.f, .color = CUI_COLOR_DANGER);
+        if (a->analysis_ui.analysis.warming_up)
+            cui_text(ui, copy->warming_up, .size = 11.f, .color = CUI_COLOR_TEXT_SECONDARY);
     }
     const char *saved = vr_saved_path(a->session);
     if (saved && *saved)

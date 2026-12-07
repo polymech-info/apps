@@ -17,6 +17,18 @@ typedef enum {
 } vr_view;
 
 typedef struct {
+    float freq_max;
+    float freq_min;
+    float freq_mean;
+    float freq_avg;
+    float peak_max;
+    float peak_min;
+    float peak_mean;
+    float peak_avg;
+    int primed;
+} vr_info_stats;
+
+typedef struct {
     float freq_min;
     float freq_max;
     float db_min;
@@ -79,6 +91,8 @@ typedef struct {
     vr_levels freeze_levels;
     vr_pattern_snapshot patterns;
     uint64_t selected_pattern_id;
+    vr_info_stats info_stats;
+    uint64_t info_stats_generation;
 } vr_analysis_ui;
 
 void vr_analysis_ui_reset(vr_analysis_ui *ui);
